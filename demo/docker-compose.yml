@@ -17,7 +17,7 @@ services:
       dockerfile: demo/Dockerfile
     ports:
       - "8000:8000"
-      - "9900:9900"
+      - "127.0.0.1:9900:9900"
     depends_on:
       - backend-a
       - backend-b

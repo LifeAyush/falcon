@@ -1,6 +1,9 @@
 [core]
 listen = 8000
 apiport = 9900
+# Docker can only publish the port if falcon listens beyond loopback in the
+# container. docker-compose.yml publishes it on the host's loopback only.
+apihost = "0.0.0.0"
 enableServerStats = true
 healthIntervalMs = 2000
 healthTimeoutMs = 800

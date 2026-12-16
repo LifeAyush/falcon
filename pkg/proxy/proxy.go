@@ -1,11 +1,12 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"strings"
 	"sync"
 	"time"
 
@@ -66,19 +67,7 @@ func (p *Proxy) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	reverseProxyFor(target).ServeHTTP(res, req)
 }
 
-func singleJoiningSlash(a, b string) string {
-	aslash := strings.HasSuffix(a, "/")
-	bslash := strings.HasPrefix(b, "/")
-	switch {
-	case aslash && bslash:
-		return a + b[1:]
-	case !aslash && !bslash:
-		return a + "/" + b
-	}
-	return a + b
-}
-
-// reverseProxies caches one ReverseProxy per backend. The director reads the
+// reverseProxies caches one ReverseProxy per backend. The rewrite reads the
 // backend URL on every request, so a URL change made through the management
 // API is picked up without rebuilding the proxy.
 var reverseProxies sync.Map // *balancer.Server -> *httputil.ReverseProxy
@@ -92,56 +81,59 @@ func reverseProxyFor(server *balancer.Server) *httputil.ReverseProxy {
 }
 
 func newHostReverseProxy(server *balancer.Server) *httputil.ReverseProxy {
-	director := func(req *http.Request) {
-		target := server.GetURL()
-		targetQuery := target.RawQuery
-		req.URL.Scheme = target.Scheme
-		req.URL.Host = target.Host
-		req.URL.Path = singleJoiningSlash(target.Path, req.URL.Path)
-		req.Host = target.Host
-
-		if targetQuery == "" || req.URL.RawQuery == "" {
-			req.URL.RawQuery = targetQuery + req.URL.RawQuery
-		} else {
-			req.URL.RawQuery = targetQuery + "&" + req.URL.RawQuery
-		}
-
-		if _, ok := req.Header["User-Agent"]; !ok {
-			req.Header.Set("User-Agent", "")
-		}
-		xForwarded := req.Header["X-Forwarded-For"]
-		xForwarded = append(xForwarded, req.RemoteAddr)
-		req.Header["X-Forwarded-For"] = xForwarded
+	return &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			// ReverseProxy drops query parameters it cannot parse; the
+			// backend should see exactly what the client sent.
+			r.Out.URL.RawQuery = r.In.URL.RawQuery
+			r.SetURL(server.GetURL())
+			// Append to what the client sent. Only the last address is
+			// vouched for by falcon; the earlier ones can be forged.
+			r.Out.Header["X-Forwarded-For"] = r.In.Header["X-Forwarded-For"]
+			r.SetXForwarded()
+		},
+		Transport:    upstreamTransport,
+		ErrorHandler: upstreamError,
 	}
-	return &httputil.ReverseProxy{Director: director, Transport: upstreamTransport}
+}
+
+// upstreamError answers 504 when the backend took too long and 502 for any
+// other failure to reach it.
+func upstreamError(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("proxy error: %s %s: %v", r.Method, r.URL.Host, err)
+	code := http.StatusBadGateway
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		code = http.StatusGatewayTimeout
+	}
+	http.Error(w, http.StatusText(code), code)
 }
 
 type GateServer struct{}
 
 func (s *GateServer) proxy80() *http.Server {
-	port := parsing.GetConfig().Core.Listen
-	if port == 0 {
-		port = 80
-	}
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	core := parsing.GetConfig().Core
+	upstreamTransport.ResponseHeaderTimeout = seconds(core.ResponseHeaderTimeout)
+
+	addr := fmt.Sprintf(":%d", core.Listen)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		panic(err)
 	}
 
-	if parsing.GetConfig().Core.LimitMaxConn > 0 {
-		ln = netutil.LimitListener(ln, parsing.GetConfig().Core.LimitMaxConn)
+	if core.LimitMaxConn > 0 {
+		ln = netutil.LimitListener(ln, core.LimitMaxConn)
 	}
 
-	p := &Proxy{}
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: p}
-	if parsing.GetConfig().Core.ReadTimeout > 0 {
-		srv.ReadTimeout = time.Duration(parsing.GetConfig().Core.ReadTimeout) * time.Second
-	}
-	if parsing.GetConfig().Core.WriteTimeout > 0 {
-		srv.WriteTimeout = time.Duration(parsing.GetConfig().Core.WriteTimeout) * time.Second
-	}
-	if parsing.GetConfig().Core.IdleTimeout > 0 {
-		srv.IdleTimeout = time.Duration(parsing.GetConfig().Core.IdleTimeout) * time.Second
+	// ReadTimeout and WriteTimeout cover the whole body and are off unless
+	// configured, because they would cut off large uploads and streams.
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           &Proxy{},
+		ReadHeaderTimeout: seconds(core.ReadHeaderTimeout),
+		ReadTimeout:       seconds(core.ReadTimeout),
+		WriteTimeout:      seconds(core.WriteTimeout),
+		IdleTimeout:       seconds(core.IdleTimeout),
 	}
 
 	go func() {
@@ -151,6 +143,8 @@ func (s *GateServer) proxy80() *http.Server {
 	}()
 	return srv
 }
+
+func seconds(n int) time.Duration { return time.Duration(n) * time.Second }
 
 func (s *GateServer) Run() []*http.Server {
 	loader.Load()

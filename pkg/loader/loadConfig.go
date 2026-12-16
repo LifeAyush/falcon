@@ -50,6 +50,9 @@ var (
 
 func loadConfig() error {
 	config := parsing.GetConfig()
+	if err := config.Validate(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
 	_ = status.Init()
 
 	if config.LimitReq.Enable {
@@ -96,7 +99,7 @@ func getRouteInfo(routeConfig *parsing.Route) (*RouteInfo, error) {
 	routeInfo := new(RouteInfo)
 
 	if len(routeConfig.Backends) == 0 {
-		panic(routeConfig.Endpoint + "Empty target")
+		return nil, fmt.Errorf("route %q: no backends", routeConfig.Endpoint)
 	}
 
 	routeInfo.Endpoint = routeConfig.Endpoint
@@ -111,9 +114,9 @@ func getRouteInfo(routeConfig *parsing.Route) (*RouteInfo, error) {
 
 	if len(routeConfig.Backends) == 1 {
 		routeInfo.IsMultiTarget = false
-		u, err := url.Parse(routeConfig.Backends[0].Url)
+		u, err := parsing.ParseBackendURL(routeConfig.Backends[0].Url)
 		if err != nil {
-			log.Fatal(err)
+			return nil, err
 		}
 		routeInfo.TargetServer = &balancer.Server{
 			URL:        u,
@@ -131,9 +134,9 @@ func getRouteInfo(routeConfig *parsing.Route) (*RouteInfo, error) {
 	weights := make([]uint32, 0, len(routeConfig.Backends))
 	healthPaths := make([]string, 0, len(routeConfig.Backends))
 	for _, b := range routeConfig.Backends {
-		curURL, err := url.Parse(b.Url)
+		curURL, err := parsing.ParseBackendURL(b.Url)
 		if err != nil {
-			log.Fatal(err)
+			return nil, err
 		}
 		urls = append(urls, curURL)
 		varNames = append(varNames, b.VarName)
