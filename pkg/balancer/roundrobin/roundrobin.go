@@ -26,18 +26,12 @@ func NewBalancer(urls []*url.URL, varNames []string) *roundrobin {
 }
 
 func (rr *roundrobin) Next() *balancer.Server {
-	n := len(rr.Servers)
-	if n == 0 {
+	alive := balancer.Alive(rr.Servers)
+	if len(alive) == 0 {
 		return nil
 	}
-	for i := 0; i < n; i++ {
-		idx := atomic.AddUint32(&rr.next, 1)
-		s := rr.Servers[int(idx-1)%n]
-		if !s.GetIsDead() {
-			return s
-		}
-	}
-	return nil
+	seq := atomic.AddUint32(&rr.next, 1) - 1
+	return alive[int(seq%uint32(len(alive)))]
 }
 
 func (rr *roundrobin) AddServer(u *url.URL, varName string) {

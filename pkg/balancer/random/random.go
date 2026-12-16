@@ -3,6 +3,7 @@ package random
 import (
 	"math/rand"
 	"net/url"
+	"sync"
 
 	"github.com/LifeAyush/falcon/pkg/balancer"
 	"github.com/LifeAyush/falcon/pkg/dynamic"
@@ -10,6 +11,7 @@ import (
 
 type random struct {
 	Servers []*balancer.Server
+	mu      sync.Mutex // rand.Rand is not safe for concurrent use
 	rng     *rand.Rand
 }
 
@@ -30,20 +32,14 @@ func NewBalancerWithRand(urls []*url.URL, varNames []string, rng *rand.Rand) *ra
 }
 
 func (rr *random) Next() *balancer.Server {
-	n := len(rr.Servers)
-	if n == 0 {
-		return nil
-	}
-	alive := make([]*balancer.Server, 0, n)
-	for _, s := range rr.Servers {
-		if !s.GetIsDead() {
-			alive = append(alive, s)
-		}
-	}
+	alive := balancer.Alive(rr.Servers)
 	if len(alive) == 0 {
 		return nil
 	}
-	return alive[rr.rng.Intn(len(alive))]
+	rr.mu.Lock()
+	i := rr.rng.Intn(len(alive))
+	rr.mu.Unlock()
+	return alive[i]
 }
 
 func (rr *random) AddServer(u *url.URL, varName string) {

@@ -43,8 +43,8 @@ func StartProbes(servers []*balancer.Server, interval, timeout time.Duration) {
 				if path == "" {
 					continue
 				}
-				ok := ProbeGET(client, s.GetURL(), path)
-				s.SetDead(!ok)
+				u := s.GetURL()
+				s.SetProbeResult(u, ProbeGET(client, u, path))
 			}
 		}
 	}()
