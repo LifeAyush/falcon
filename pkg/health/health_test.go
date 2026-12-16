@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
+
+	"github.com/LifeAyush/falcon/pkg/balancer"
 )
 
 func TestProbeGET(t *testing.T) {
@@ -33,5 +36,21 @@ func TestProbeGET(t *testing.T) {
 	}
 	if !ProbeGET(client, okURL, "") {
 		t.Fatal("empty path should skip and return healthy")
+	}
+}
+
+func TestStartProbesChecksBeforeReturning(t *testing.T) {
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	u, _ := url.Parse(closed.URL)
+	checked := &balancer.Server{URL: u, HealthPath: "/health"}
+	unchecked := &balancer.Server{URL: u}
+
+	StartProbes([]*balancer.Server{checked, unchecked}, time.Hour, time.Second)
+	if !checked.GetIsDead() {
+		t.Error("a backend that is down at startup should be marked dead before the first request")
+	}
+	if unchecked.GetIsDead() {
+		t.Error("a backend without a health path should be left alone")
 	}
 }

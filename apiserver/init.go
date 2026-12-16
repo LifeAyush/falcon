@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -27,7 +28,7 @@ func Run() *http.Server {
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			panic(err.Error())
+			log.Fatalf("management api: %v", err)
 		}
 	}()
 

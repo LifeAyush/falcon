@@ -48,13 +48,16 @@ func (s *Server) SetURL(u *url.URL) {
 }
 
 // SetProbeResult records a health check of u. It is ignored if the server was
-// pointed at a different URL while the check was running.
-func (s *Server) SetProbeResult(u *url.URL, healthy bool) {
+// pointed at a different URL while the check was running. It reports whether
+// the server went up or down.
+func (s *Server) SetProbeResult(u *url.URL, healthy bool) (changed bool) {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	if s.URL == u {
-		s.IsDead = !healthy
+	if s.URL != u || s.IsDead == !healthy {
+		return false
 	}
+	s.IsDead = !healthy
+	return true
 }
 
 // Alive returns the servers not marked dead. Balancers choose from this

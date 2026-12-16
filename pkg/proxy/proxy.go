@@ -118,7 +118,7 @@ func (s *GateServer) proxy80() *http.Server {
 	addr := fmt.Sprintf(":%d", core.Listen)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		panic(err)
+		log.Fatalf("proxy: %v", err)
 	}
 
 	if core.LimitMaxConn > 0 {
@@ -138,7 +138,7 @@ func (s *GateServer) proxy80() *http.Server {
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			panic(err.Error())
+			log.Fatalf("proxy: %v", err)
 		}
 	}()
 	return srv
