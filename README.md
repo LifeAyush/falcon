@@ -4,7 +4,9 @@
 
 L7 reverse proxy and API gateway in Go. Route traffic across backends with round-robin, random, or weighted round-robin balancing, change backend URLs at runtime, and optionally rate-limit and health-check upstreams.
 
-**~54K req/s at 200 concurrent connections with zero errors**, on one M4 Pro laptop, about two-thirds of nginx's throughput on the same box. See [Benchmarks](#benchmarks).
+**About 48K req/s at 200 concurrent connections with zero errors**, on one M4 Pro laptop, around 60% of nginx's throughput on the same box. See [Benchmarks](#benchmarks).
+
+**Status: complete.** I built falcon to learn how a reverse proxy works. v1.0.0 does what I set out to build, and I don't plan to add features. It is not meant for production: see [Limitations](#limitations).
 
 ## Install
 
@@ -47,7 +49,26 @@ curl -s -X POST http://localhost:9900/apiStatus/backendChange \
 
 `./bench/run.sh` builds a tiny Go backend, starts falcon and nginx in front of it, and load-tests all three with a closed-loop Go load generator (`bench/loadgen`, standard library only). Requests use keep-alive. nginx runs with upstream keep-alive and access logs off.
 
-Apple M4 Pro (12 cores), macOS, Go 1.27, nginx from Homebrew. 10 s per run after a 2 s warmup. The load generator, proxy and backend share the machine, so read this as falcon vs nginx, not as absolute capacity.
+The load generator, proxy and backend share one machine in every table here, so read them as falcon vs nginx, not as absolute capacity.
+
+### v1.0.0
+
+Apple M4 Pro (12 cores), macOS, Go 1.27, nginx 1.29.4 from Homebrew. 10 s per run after a 2 s warmup. Each figure is the median of three runs.
+
+| target | concurrency | req/s | p50 ms | p90 ms | p99 ms | errors |
+|---|---|---|---|---|---|---|
+| direct to backend | 50 | 133,549 | 0.31 | 0.68 | 1.38 | 0 |
+| nginx | 50 | 72,321 | 0.61 | 1.06 | 2.35 | 0 |
+| **falcon** | 50 | **32,784** | 1.37 | 2.64 | 4.13 | **0** |
+| direct to backend | 200 | 145,297 | 1.05 | 2.83 | 5.94 | 0 |
+| nginx | 200 | 79,650 | 1.99 | 5.33 | 12.70 | 0 |
+| **falcon** | 200 | **48,479** | 3.64 | 7.56 | 11.99 | **0** |
+
+Other programs were running on the laptop, and falcon's three runs at concurrency 200 ranged from 41,816 to 49,886. To see whether the v1.0.0 fixes cost any speed, I alternated these runs with the code from before them (commit `443f85d`). Its medians were 34,356 at concurrency 50 and 48,285 at 200, and the ranges overlap. A slowdown of a few percent could be hidden in that noise.
+
+### First benchmark
+
+Measured earlier on the same laptop, at commit `5fe30b4`. This is the version that fixed the connection pool described below.
 
 | target | concurrency | req/s | p50 ms | p90 ms | p99 ms | errors |
 |---|---|---|---|---|---|---|
@@ -72,13 +93,13 @@ The fix is one shared transport with a real connection pool (`MaxIdleConnsPerHos
 
 ### Profiling arc: first-match routing, precompiled routes, proxy reuse
 
-A second round of work removed the three per-request costs named in the first version of this section:
+A second round of work removed three per-request costs:
 
 - Route matching stops at the first matching route instead of scanning all of them.
 - Regex routes are compiled once at startup instead of calling `regexp.MatchString` on every request.
 - One `httputil.ReverseProxy` is built per backend instead of one per request.
 
-These numbers come from a different machine than the M4 Pro table above, so the two tables are **not comparable**. Both rows below were measured in this environment, back to back, with `./bench/run.sh` (10 s per run, one run each): 4 vCPU Intel Xeon @ 2.1 GHz, 15 GB RAM, Linux 6.18, Go 1.24.7, nginx 1.24.0 (Ubuntu). The load generator, proxy, backend and nginx all share those 4 vCPUs.
+These numbers come from a different machine than the M4 Pro tables above, so they are **not comparable** with them. Both rows below were measured in this environment, back to back, with `./bench/run.sh` (10 s per run, one run each): 4 vCPU Intel Xeon @ 2.1 GHz, 15 GB RAM, Linux 6.18, Go 1.24.7, nginx 1.24.0 (Ubuntu). The load generator, proxy, backend and nginx all share those 4 vCPUs.
 
 | target | concurrency | req/s | p50 ms | p99 ms | errors |
 |---|---|---|---|---|---|
@@ -103,7 +124,7 @@ A 10 s CPU profile of falcon at concurrency 200 (via the opt-in pprof endpoint b
 4. **Request parsing and response finishing in `net/http`: 7.9% in `readRequest`, 8.8% in `finishRequest`**.
 5. **Upstream round trip and body copy: 7.9% in `Transport.RoundTrip`, 7.0% in `copyResponse`** (the `copyBuffer` path).
 
-Reducing 1 and 3 (a pooled copy buffer via `ReverseProxy.BufferPool`, fewer header allocations) is the most promising next step. nginx avoids most of this work by not allocating per request, which falcon, built on `net/http`, can only approach.
+Reducing 1 and 3 (a pooled copy buffer via `ReverseProxy.BufferPool`, fewer header allocations) would be the place to start for anyone taking this further. nginx avoids most of this work by not allocating per request, which falcon, built on `net/http`, can only approach.
 
 ### Profiling falcon
 
@@ -152,7 +173,9 @@ An unknown setting or a value falcon cannot act on (for example a backend URL wi
 
 **Forwarded headers:** the client IP is appended to `X-Forwarded-For`, and `X-Forwarded-Host` and `X-Forwarded-Proto` are set from the incoming request. `Host` is set to the backend's address. Earlier `X-Forwarded-For` entries come from the client and can be forged.
 
-HTTPS termination and WebSocket proxying are not implemented.
+**Health checks:** every backend with a `healthPath` is checked once before falcon accepts traffic, then every `healthIntervalMs`. If falcon starts before its backends are ready, it returns 502 until the next check passes.
+
+WebSocket connections are passed through to the backend.
 
 ## Management API
 
@@ -182,6 +205,25 @@ It needs `Content-Type: application/json`, and answers 400 for a bad body or URL
 - Optional rate limiting (HTTP 429)
 - Optional active health checks (`healthPath`); dead backends are skipped
 - Optional in-flight request stats
+- WebSocket and streaming responses pass through
+
+## Limitations
+
+- **No HTTPS.** Put something that terminates TLS in front of it.
+- **The management API has no login.** Keep it on `127.0.0.1` or a private network.
+- **Failed requests are not retried.** When a backend goes down, requests sent to it return 502 until the next health check notices. Backends without a `healthPath` are never taken out of rotation.
+- **No config reload.** Only backend URLs can change while it runs, and those changes are lost on restart.
+- **Rate limits are kept in memory**, so each falcon process counts separately.
+- **Prefix routes match plain text**, so `/api` also matches `/apiary`. Use `/api/` to avoid that.
+- **Shutdown waits up to 5 seconds** for open requests. WebSocket connections are closed without waiting.
+
+## Tests
+
+```bash
+go test -race ./...
+```
+
+The tests in [`e2e`](e2e) build falcon and run it against real backends.
 
 ## License
 
