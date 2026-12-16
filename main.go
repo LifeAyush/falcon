@@ -20,19 +20,10 @@ func main() {
 	p := new(proxy.GateServer)
 	servers := p.Run()
 
-	serverPort := parsing.GetConfig().Core.Listen
-	if serverPort == 0 {
-		serverPort = 80
-	}
-
-	log.Printf("Falcon running in the background on port %d ... ", serverPort)
+	log.Printf("Falcon listening on port %d", parsing.GetConfig().Core.Listen)
 
 	apiSrv := apiserver.Run()
-	apiPort := parsing.GetConfig().Core.ApiPort
-	if apiPort == 0 {
-		apiPort = 9900
-	}
-	log.Printf("Falcon Api server running on port %d ... ", apiPort)
+	log.Printf("Management API listening on %s", apiSrv.Addr)
 
 	servers = append(servers, apiSrv)
 

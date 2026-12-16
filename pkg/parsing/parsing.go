@@ -1,6 +1,7 @@
 package parsing
 
 import (
+	"fmt"
 	"log"
 	"sync"
 
@@ -15,23 +16,25 @@ type Config struct {
 }
 
 type Core struct {
-	Listen            int  `toml:"listen"`
-	ApiPort           int  `toml:"apiport"`
-	LimitMaxConn      int  `toml:"limitMaxConn"`
-	ReadTimeout       int  `toml:"readTimeout"`
-	WriteTimeout      int  `toml:"writeTimeout"`
-	IdleTimeout       int  `toml:"idleTimeout"`
-	EnableServerStats bool `toml:"enableServerStats"`
-	EnablePprof       bool `toml:"enablePprof"`
-	HealthIntervalMs  int  `toml:"healthIntervalMs"`
-	HealthTimeoutMs   int  `toml:"healthTimeoutMs"`
+	Listen                int    `toml:"listen"`
+	ApiPort               int    `toml:"apiport"`
+	ApiHost               string `toml:"apihost"`
+	LimitMaxConn          int    `toml:"limitMaxConn"`
+	ReadTimeout           int    `toml:"readTimeout"`
+	ReadHeaderTimeout     int    `toml:"readHeaderTimeout"`
+	ResponseHeaderTimeout int    `toml:"responseHeaderTimeout"`
+	WriteTimeout          int    `toml:"writeTimeout"`
+	IdleTimeout           int    `toml:"idleTimeout"`
+	EnableServerStats     bool   `toml:"enableServerStats"`
+	EnablePprof           bool   `toml:"enablePprof"`
+	HealthIntervalMs      int    `toml:"healthIntervalMs"`
+	HealthTimeoutMs       int    `toml:"healthTimeoutMs"`
 }
 
 type LimitReq struct {
 	Enable    bool `toml:"enable"`
 	Interval  int  `toml:"interval"`
 	Frequency int  `toml:"frequency"`
-	Mode      int  `toml:"mode"`
 }
 
 type Proxy struct {
@@ -66,17 +69,30 @@ func init() {
 	ConfigFile = new(File)
 }
 
+// decodeFile reads the TOML file and fills in defaults. Keys falcon does not
+// know are an error, so a typo cannot silently turn a setting off.
+func decodeFile(path string, c *Config) error {
+	md, err := toml.DecodeFile(path, c)
+	if err != nil {
+		return err
+	}
+	if unknown := md.Undecoded(); len(unknown) > 0 {
+		return fmt.Errorf("%s: unknown setting %q", path, unknown[0].String())
+	}
+	c.Core.applyDefaults()
+	return nil
+}
+
 func GetConfig() *Config {
 	once.Do(func() {
-		_, err := toml.DecodeFile(ConfigFile.FilePath, &config)
-		if err != nil {
+		if err := decodeFile(ConfigFile.FilePath, &config); err != nil {
 			log.Fatal(err)
 		}
 	})
 	return &config
 }
 
-// DecodeConfigFile loads config from path (for tests). Resets once so it can be called again.
+// ResetForTest makes the next GetConfig read the file again.
 func ResetForTest() {
 	once = sync.Once{}
 	config = Config{}

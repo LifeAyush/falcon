@@ -1,8 +1,9 @@
 package apiserver
 
 import (
-	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/LifeAyush/falcon/apiserver/router"
@@ -15,14 +16,11 @@ func Run() *http.Server {
 	muxRouter := mux.NewRouter()
 	router.InitRouter(muxRouter)
 
-	port := parsing.GetConfig().Core.ApiPort
-	if port == 0 {
-		port = 9900
-	}
+	core := parsing.GetConfig().Core
 
 	srv := &http.Server{
 		Handler:      muxRouter,
-		Addr:         fmt.Sprintf(":%d", port),
+		Addr:         net.JoinHostPort(core.ApiHost, strconv.Itoa(core.ApiPort)),
 		WriteTimeout: 15 * time.Second,
 		ReadTimeout:  15 * time.Second,
 	}

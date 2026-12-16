@@ -128,6 +128,12 @@ See [`bin/config/config.toml`](bin/config/config.toml) and the [TOML](https://to
 | --- | --- |
 | `core.listen` | Proxy listen port (default 80) |
 | `core.apiport` | Management API port (default 9900) |
+| `core.apihost` | Address the management API listens on (default `127.0.0.1`) |
+| `core.readHeaderTimeout` | Seconds a client has to send its request headers (default 10) |
+| `core.idleTimeout` | Seconds an idle client connection is kept open (default 120) |
+| `core.responseHeaderTimeout` | Seconds a backend has to start answering before the client gets a 504 (default 60) |
+| `core.readTimeout` / `writeTimeout` | Seconds for a whole request / response, body included (default off; they cut off long uploads and streams) |
+| `core.limitMaxConn` | Maximum open client connections (default no limit) |
 | `core.enableServerStats` | Track in-flight requests; exposes `GET /apiStatus/reqCount` |
 | `core.enablePprof` | Serve `/debug/pprof/` on the management port (default false) |
 | `core.healthIntervalMs` / `healthTimeoutMs` | Active health-check cadence |
@@ -140,15 +146,25 @@ See [`bin/config/config.toml`](bin/config/config.toml) and the [TOML](https://to
 
 **Route matching rule:** routes are checked in config order and the **first** matching route wins (put more specific routes first). Regex endpoints are compiled once at startup; an invalid regex makes falcon fail at load with an error naming the route.
 
+An unknown setting or a value falcon cannot act on (for example a backend URL without `http://`) stops it at startup with an error naming the problem.
+
+**Rate limiting** uses a fixed window, so a client can send up to twice `frequency` across a window boundary. Client IPs come from the connection, not from `X-Forwarded-For`.
+
+**Forwarded headers:** the client IP is appended to `X-Forwarded-For`, and `X-Forwarded-Host` and `X-Forwarded-Proto` are set from the incoming request. `Host` is set to the backend's address. Earlier `X-Forwarded-For` entries come from the client and can be forged.
+
 HTTPS termination and WebSocket proxying are not implemented.
 
 ## Management API
+
+It has no authentication, so it listens on `127.0.0.1` by default. Anyone who can reach it can redirect your traffic: if you set `core.apihost` to open it up, restrict the port to a private network.
 
 **Change a backend URL** (`POST /apiStatus/backendChange`):
 
 ```json
 {"varName": "hello_a", "url": "http://127.0.0.1:3009"}
 ```
+
+It needs `Content-Type: application/json`, and answers 400 for a bad body or URL and 404 for an unknown `varName`.
 
 **In-flight requests** (`GET /apiStatus/reqCount`, only if `enableServerStats=true`):
 

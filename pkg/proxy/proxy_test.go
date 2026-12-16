@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/LifeAyush/falcon/pkg/balancer"
 	"github.com/LifeAyush/falcon/pkg/loader"
@@ -47,10 +48,11 @@ func mustParse(tb testing.TB, raw string) *url.URL {
 }
 
 func TestProxiesToBackendWithQueryAndXFF(t *testing.T) {
-	var gotPath, gotQuery, gotXFF string
+	var gotPath, gotQuery, gotXFF, gotHost, gotProto string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 		gotXFF = strings.Join(r.Header["X-Forwarded-For"], ",")
+		gotHost, gotProto = r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto")
 		w.Write([]byte("ok"))
 	}))
 	defer backend.Close()
@@ -74,8 +76,40 @@ func TestProxiesToBackendWithQueryAndXFF(t *testing.T) {
 	if gotQuery != "a=1&b=2" {
 		t.Errorf("query = %q, want a=1&b=2", gotQuery)
 	}
-	if !strings.HasPrefix(gotXFF, "9.9.9.9, 10.1.2.3:4567") {
-		t.Errorf("X-Forwarded-For = %q, want existing value then client address", gotXFF)
+	if gotXFF != "9.9.9.9, 10.1.2.3" {
+		t.Errorf("X-Forwarded-For = %q, want the existing value then the client IP, once", gotXFF)
+	}
+	if gotHost != "example.com" || gotProto != "http" {
+		t.Errorf("X-Forwarded-Host/Proto = %q/%q, want example.com/http", gotHost, gotProto)
+	}
+}
+
+func TestUpstreamFailureStatus(t *testing.T) {
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer hung.Close()
+	defer close(release)
+	closed := httptest.NewServer(nil)
+	closed.Close()
+
+	old := upstreamTransport
+	upstreamTransport = old.Clone()
+	upstreamTransport.ResponseHeaderTimeout = 50 * time.Millisecond
+	defer func() { upstreamTransport = old }()
+
+	for name, c := range map[string]struct {
+		url  string
+		want int
+	}{
+		"backend never answers": {hung.URL, http.StatusGatewayTimeout},
+		"backend is down":       {closed.URL, http.StatusBadGateway},
+	} {
+		setup(t, &balancer.Server{URL: mustParse(t, c.url)})
+		rec := httptest.NewRecorder()
+		(&Proxy{}).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		if rec.Code != c.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, c.want)
+		}
 	}
 }
 
@@ -116,9 +150,7 @@ func TestBackendURLChangeTakesEffectOnNextRequest(t *testing.T) {
 	serve()
 
 	// Mirrors what the management API does for POST /apiStatus/backendChange.
-	server.Mu.Lock()
-	server.URL = mustParse(t, b.URL)
-	server.Mu.Unlock()
+	server.SetURL(mustParse(t, b.URL))
 	serve()
 
 	if atomic.LoadInt32(&hitsA) != 1 || atomic.LoadInt32(&hitsB) != 1 {

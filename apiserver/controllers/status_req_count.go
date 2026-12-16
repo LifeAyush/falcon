@@ -1,7 +1,7 @@
 package controllers
 
 import (
-	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/LifeAyush/falcon/apiserver/common"
@@ -10,11 +10,11 @@ import (
 )
 
 func StatusReqCount(w http.ResponseWriter, r *http.Request) {
-	err := common.Report(w, resultcodes.SUCCESS, "success", common.H{
+	err := common.Report(w, http.StatusOK, resultcodes.SUCCESS, "success", common.H{
 		"inFlight": status.Instance().GetReqCount(),
 		"count":    status.Instance().GetReqCount(), // alias for older clients
 	})
 	if err != nil {
-		fmt.Println(err)
+		log.Printf("management api: writing reply: %v", err)
 	}
 }

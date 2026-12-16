@@ -1,6 +1,7 @@
 package router
 
 import (
+	"net/http"
 	"net/http/pprof"
 
 	"github.com/gorilla/mux"
@@ -14,9 +15,9 @@ func InitRouter(router *mux.Router) {
 		panic("mux.Router is nil")
 	}
 
-	router.HandleFunc("/apiStatus/backendChange", controllers.BackendChange)
+	router.HandleFunc("/apiStatus/backendChange", controllers.BackendChange).Methods(http.MethodPost)
 	if parsing.GetConfig().Core.EnableServerStats {
-		router.HandleFunc("/apiStatus/reqCount", controllers.StatusReqCount)
+		router.HandleFunc("/apiStatus/reqCount", controllers.StatusReqCount).Methods(http.MethodGet)
 	}
 	if parsing.GetConfig().Core.EnablePprof {
 		// Opt-in profiling, served on the management port only.
