@@ -17,7 +17,6 @@ import (
 	"github.com/LifeAyush/falcon/pkg/dynamic"
 	"github.com/LifeAyush/falcon/pkg/health"
 	"github.com/LifeAyush/falcon/pkg/parsing"
-	"github.com/LifeAyush/falcon/pkg/utils"
 )
 
 type BalancerType int
@@ -46,8 +45,7 @@ type RouteInfo struct {
 }
 
 var (
-	LimitReqCache *utils.ECache
-	Routes        []*RouteInfo
+	Routes []*RouteInfo
 )
 
 func loadConfig() error {
@@ -55,8 +53,8 @@ func loadConfig() error {
 	_ = status.Init()
 
 	if config.LimitReq.Enable {
-		LimitReqCache = utils.NewECache(time.Millisecond * time.Duration(config.LimitReq.Interval))
-		constraints.InitLimitCache(LimitReqCache)
+		window := time.Millisecond * time.Duration(config.LimitReq.Interval)
+		constraints.InitLimiter(constraints.NewLimiter(window, config.LimitReq.Frequency))
 	}
 
 	Routes = nil

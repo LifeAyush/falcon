@@ -32,8 +32,7 @@ type Proxy struct{}
 
 func (p *Proxy) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	if parsing.GetConfig().LimitReq.Enable {
-		ip := strings.Split(req.RemoteAddr, ":")[0]
-		if constraints.ExceededLimitReq(ip, req) {
+		if constraints.ExceededLimitReq(req) {
 			http.Error(res, "Too Many Requests", http.StatusTooManyRequests)
 			return
 		}
