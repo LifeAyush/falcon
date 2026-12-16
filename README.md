@@ -19,7 +19,7 @@ go build -o bin/falcon .
 ./bin/falcon -config=/absolute/path/to/config.toml
 ```
 
-Requires Go 1.22+.
+Requires Go 1.26+.
 
 ## Quick demo (Docker)
 
