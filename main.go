@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -27,19 +26,16 @@ func main() {
 
 	servers = append(servers, apiSrv)
 
-	//wait exit
-	quit := make(chan os.Signal)
-	signal.Notify(quit, syscall.SIGKILL, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
-	sig := <-quit
-	fmt.Println("Start shutdown Server ...")
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	log.Printf("Received %v, finishing open requests", <-quit)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range servers {
 		if err := s.Shutdown(ctx); err != nil {
-			fmt.Printf("Server Shutdown error, signal:%v error:%s\n", sig, err)
+			log.Printf("Shutdown of %s: %v", s.Addr, err)
 		}
 	}
-
-	fmt.Printf("Safe exit server, signal:%v\n", sig)
+	log.Print("Stopped")
 }
